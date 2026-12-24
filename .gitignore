@@ -1,0 +1,12 @@
+# personal files: never commit
+config.json
+token.json
+client_secret*.json
+routine_panel_state.json
+*.log
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/

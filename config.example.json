@@ -1,0 +1,9 @@
+{
+  "_comment": "Copy to config.json and edit. Keys starting with _ are ignored. See README for all options.",
+  "calendar_name": "Routine",
+  "show_primary": true,
+  "timezone": "",
+  "title_prefix": "[R]",
+  "voice": "Microsoft Zira Desktop",
+  "rate": 0
+}
