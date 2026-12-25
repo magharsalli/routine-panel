@@ -271,23 +271,46 @@ class Worker(threading.Thread):
         out.sort(key=lambda e: (e['s'], e['en']))
         return out
 
+    def refresh(self):
+        """Fetch events when due. A failure never blocks speech: the events already loaded stay in use."""
+        now = now_in(self.tz)
+        forced = self.force.is_set()
+        self.force.clear()   # always consumed, so a manual refresh during an outage gives exactly one attempt
+        due = time.time() - self.last_fetch > CONF['refresh_seconds'] or self.day != now.date()
+        if not forced and (not due or time.time() < self.retry_at):
+            return
+        try:
+            if self.cal is None:
+                self.cal = build_calendar()
+                names = {c['summary']: c['id'] for c in self.cal.calendarList().list().execute()['items']}
+                if CONF['calendar_name'] not in names:
+                    raise RuntimeError(f"calendar {CONF['calendar_name']!r} not found; available: {sorted(names)}")
+                self.rid = names[CONF['calendar_name']]
+            self.events = self.fetch(self.cal, self.rid)
+            self.version += 1
+            if self.fails:
+                log(f'recovered after {self.fails} failed attempt(s)')
+            self.last_fetch, self.day, self.status = time.time(), now.date(), ''
+            self.fails, self.retry_at, self.last_error = 0, 0, ''
+        except Exception as ex:
+            self.cal = None
+            self.fails += 1
+            expired = 'invalid_grant' in str(ex)
+            wait = 600 if expired else min(600, 30 * 2 ** min(self.fails - 1, 5))
+            self.retry_at = time.time() + wait
+            self.status = ('Google sign-in expired: sign in again' if expired else 'offline, retrying…')
+            if repr(ex) != self.last_error:   # log each distinct error once, not every attempt
+                self.last_error = repr(ex)
+                log(f'ERROR {ex!r} (next attempt in {wait} s)')
+
     def run(self):
-        cal = rid = None
-        spoken, last_fetch, day = set(), 0, None
+        self.cal = self.rid = self.day = None
+        self.last_fetch, self.retry_at, self.fails, self.last_error = 0, 0, 0, ''
+        spoken = set()
         while True:
+            self.refresh()
             try:
-                if cal is None:
-                    cal = build_calendar()
-                    names = {c['summary']: c['id'] for c in cal.calendarList().list().execute()['items']}
-                    if CONF['calendar_name'] not in names:
-                        raise RuntimeError(f"calendar {CONF['calendar_name']!r} not found; available: {sorted(names)}")
-                    rid = names[CONF['calendar_name']]
                 now = now_in(self.tz)
-                if self.force.is_set() or time.time() - last_fetch > CONF['refresh_seconds'] or day != now.date():
-                    self.force.clear()
-                    self.events = self.fetch(cal, rid)
-                    self.version += 1
-                    last_fetch, day, self.status = time.time(), now.date(), ''
                 key = lambda e: e['id'] + e['s'].isoformat()
                 rs = [e for e in self.events if e['kind'] == 'r' and key(e) not in spoken]
                 due = [e for e in rs if dt.timedelta(0) <= now - e['s'] < dt.timedelta(minutes=2)]
@@ -306,10 +329,7 @@ class Worker(threading.Thread):
                 if len(spoken) > 500:
                     spoken = set(list(spoken)[-200:])
             except Exception as ex:
-                log(f'ERROR {ex!r}')
-                self.status = 'offline, retrying…'
-                cal, last_fetch = None, 0
-                self.force.wait(60)
+                log(f'voice ERROR {ex!r}')
             self.force.wait(20)
 
 
