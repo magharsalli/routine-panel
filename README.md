@@ -107,4 +107,4 @@ The panel's own state (position, collapsed, opacity) is saved in `routine_panel_
 
 ## License
 
-No licence: all rights reserved.
+[MIT](LICENSE)
